@@ -58,6 +58,9 @@ CAPABILITIES = {
     # At a takeover the Apple device's level is its own leftover - another
     # speaker's, perhaps; the core hands the starting level instead.
     "volume_handed": True,
+    # Gexis ADR-0193 (George, 2026-12-04): the sender's level is the one that
+    # counts at a takeover, no louder than the starting volume.
+    "app_level": True,
     # ADR-0167 decision 2: none until upstream's AirPlay 2 remote control is
     # shown to work with an Apple device.
     "controls": [],
@@ -121,8 +124,7 @@ class Plugin:
             return "go: the core is not connected"
         waiter = asyncio.get_running_loop().create_future()
         self._waiting.append(waiter)
-        self._volume_held = True
-        await self._say("acquire")
+        await self._acquire()
         try:
             return await asyncio.wait_for(waiter, BEGIN_S)
         except asyncio.TimeoutError:
@@ -131,6 +133,23 @@ class Plugin:
         finally:
             if waiter in self._waiting:
                 self._waiting.remove(waiter)
+
+    def _app_rule(self) -> bool:
+        """The core starts us at the sender's level (ADR-0193)."""
+        return self.core is not None and getattr(self.core, "app_level", False) is True
+
+    async def _acquire(self) -> None:
+        """On a core that starts us at the sender's level, that level goes with
+        `acquire` and nothing is held back; on an older one, the sender's level
+        waits for the one the core hands."""
+        if self._app_rule():
+            self._volume_held = False
+            fields = ({"app_volume": {"value": self._volume, "steps": STEPS}}
+                      if self._volume is not None else {})
+            await self._say("acquire", **fields)
+            return
+        self._volume_held = True
+        await self._say("acquire")
 
     def _answer_waiting(self, answer: str) -> None:
         for waiter in self._waiting:
@@ -148,8 +167,7 @@ class Plugin:
             # The hook did not run (or ran before we were connected): late,
             # but the core is still told.
             logger.info("play began without the hook; acquiring now")
-            self._volume_held = True
-            await self._say("acquire")
+            await self._acquire()
         if changes.ended:
             await self._ended()
             return
@@ -161,6 +179,8 @@ class Plugin:
         was_active = self.active
         self.active = False
         self.session.clear()
+        # The sender's level was this session's: the next one brings its own.
+        self._volume = None
         self._artwork = self._artwork_message = None
         await self._metadata()
         if was_active:

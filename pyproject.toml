@@ -1,6 +1,6 @@
 [project]
 name = "gexis-airplay"
-version = "0.1.0"
+version = "0.1.1"
 description = "AirPlay 2 as a Gexis Player plugin"
 requires-python = ">=3.11"
 # **No runtime dependencies**, as gexis-plexamp: an appliance's plugin that

@@ -25,6 +25,11 @@ class FakeCore:
         return [t for t, _ in self.sent]
 
 
+class AppLevelCore(FakeCore):
+    """A core whose `welcome` says it starts us at the sender's level (ADR-0193)."""
+    app_level = True
+
+
 def plugin(core=None, dropped=None):
     async def drop():
         if dropped is not None:
@@ -175,3 +180,40 @@ async def test_a_reconnection_says_it_all_again():
     await p.connected(fresh)
     assert not p.active
     assert fresh.kinds() == ["metadata"]
+
+
+async def test_on_a_core_that_applies_it_the_senders_level_goes_with_acquire():
+    """ADR-0193: the sender's level, sent as the session opens, is where the
+    core starts the player (no louder than the starting volume)."""
+    p = plugin(AppLevelCore())
+    await p.item(ssnc("pvol", "-15.00,-30.00,-60.00,0.00"))
+    begun = asyncio.ensure_future(p.begin())
+    await asyncio.sleep(0.01)
+    assert ("acquire", {"app_volume": {"value": 50, "steps": 100}}) in p.core.sent
+    await p.command("device_freed", {})
+    await begun
+    await p.item(ssnc("pvol", "-6.00,-30.00,-60.00,0.00"))
+    assert p.core.sent[-1][0] == "volume", "nothing held back: the core decides"
+
+
+async def test_without_the_senders_level_yet_acquire_says_nothing_more():
+    p = plugin(AppLevelCore())
+    begun = asyncio.ensure_future(p.begin())
+    await asyncio.sleep(0.01)
+    assert ("acquire", {}) in p.core.sent
+    await p.command("device_freed", {})
+    await begun
+    await p.item(ssnc("pvol", "-15.00,-30.00,-60.00,0.00"))
+    assert p.core.sent[-1] == ("volume", {"value": 50, "steps": 100}), "its first level, to the core"
+
+
+async def test_a_session_s_level_is_not_the_next_one_s():
+    p = plugin(AppLevelCore())
+    await p.item(ssnc("pvol", "-15.00,-30.00,-60.00,0.00"))
+    await p._ended()
+    p.core.sent.clear()
+    begun = asyncio.ensure_future(p.begin())
+    await asyncio.sleep(0.01)
+    assert ("acquire", {}) in p.core.sent
+    await p.command("release", {})
+    await begun

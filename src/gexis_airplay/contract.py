@@ -57,6 +57,9 @@ class Core:
         if answer.get("t") != "welcome":
             raise Refused(f"expected welcome, got {answer.get('t')!r}")
         self.settings = answer.get("settings") or {}
+        #: The core starts us at the sender's level, capped (Gexis ADR-0193):
+        #: nothing is held back here. An older core does not say so.
+        self.app_level = answer.get("app_level") is True
         logger.info("connected; the core holds %d setting(s) for us", len(self.settings))
 
     async def send(self, message: dict) -> None:
